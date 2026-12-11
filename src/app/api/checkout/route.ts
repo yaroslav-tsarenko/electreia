@@ -4,6 +4,10 @@ import { checkoutSchema } from "@/lib/validators/checkout";
 import { getSessionUser } from "@/lib/auth";
 import { resolveDiscount, markDiscountUsed } from "@/lib/discounts";
 import { createTransfermitPayment } from "@/lib/transfermit";
+import { toTransfermitPhone } from "@/lib/phone";
+import { isIPv4 } from "net";
+
+const cut = (v: string | undefined | null, max: number) => (v ? v.trim().slice(0, max) : undefined);
 
 export async function POST(request: NextRequest) {
   try {
@@ -19,6 +23,15 @@ export async function POST(request: NextRequest) {
 
     if (!validated.contact.email) {
       return NextResponse.json({ error: "Email is required" }, { status: 400 });
+    }
+
+    // Transfermit requires customer.phone for DEPOSIT ("44 7463590620" format).
+    const transfermitPhone = toTransfermitPhone(validated.contact.phone, validated.shipping.country);
+    if (!transfermitPhone) {
+      return NextResponse.json(
+        { error: "Please enter a valid phone number including the country code (e.g. +44 7700 900123)." },
+        { status: 400 }
+      );
     }
 
     const productIds = items.map((item: { productId: string }) => item.productId);
@@ -93,7 +106,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Determine client IP and dynamic site URL (useful for local testing with ngrok)
-    const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "127.0.0.1";
+    // Transfermit's customer.ip is IPv4-only (max 15 chars); IPv6 shoppers would fail validation, so omit it then.
+    const clientIp = (
+      request.headers.get("x-vercel-forwarded-for") ||
+      request.headers.get("x-real-ip") ||
+      request.headers.get("x-forwarded-for") ||
+      ""
+    ).split(",")[0].trim();
+    const ip = isIPv4(clientIp) ? clientIp : undefined;
     const host = request.headers.get("host");
     const proto = request.headers.get("x-forwarded-proto") || "http";
     const siteUrl = host ? `${proto}://${host}` : (process.env.NEXT_PUBLIC_SITE_URL || "https://electreia.co.uk");
@@ -112,19 +132,20 @@ export async function POST(request: NextRequest) {
         referenceId: order.id,
         customer: {
           referenceId: order.id,
-          firstName: validated.shipping.firstName,
-          lastName: validated.shipping.lastName,
+          firstName: cut(validated.shipping.firstName, 128)!,
+          lastName: cut(validated.shipping.lastName, 128)!,
           email: validated.contact.email,
-          phone: validated.contact.phone || undefined,
-          ip,
+          phone: transfermitPhone,
+          ...(ip ? { ip } : {}),
+          locale: String(locale).slice(0, 2),
         },
         billingAddress: {
-          addressLine1: validated.shipping.address1,
-          addressLine2: validated.shipping.address2 || undefined,
-          city: validated.shipping.city,
-          countryCode: validated.shipping.country,
-          postalCode: validated.shipping.postalCode,
-          state: validated.shipping.province || undefined,
+          addressLine1: cut(validated.shipping.address1, 128)!,
+          addressLine2: cut(validated.shipping.address2, 128),
+          city: cut(validated.shipping.city, 50)!,
+          countryCode: validated.shipping.country.toUpperCase(),
+          postalCode: cut(validated.shipping.postalCode, 20)!,
+          state: cut(validated.shipping.province, 40),
         },
         returnUrl: `${siteUrl}/${locale}/order/confirmed?orderId=${order.id}`,
         webhookUrl: `${siteUrl}/api/webhooks/transfermit`,

@@ -187,7 +187,10 @@ export default function CheckoutPage() {
         }),
       });
 
-      if (!res.ok) throw new Error("Order failed");
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.error || "Order failed");
+      }
 
       const responseData = await res.json();
       clearCart();
@@ -199,8 +202,9 @@ export default function CheckoutPage() {
         toast.success("Order placed successfully!");
         router.push(`/order/confirmed?orderId=${responseData.order.id}`);
       }
-    } catch {
-      toast.error("Failed to place order. Please try again.");
+    } catch (e) {
+      const msg = e instanceof Error && e.message !== "Order failed" ? e.message : "Failed to place order. Please try again.";
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -325,7 +329,7 @@ export default function CheckoutPage() {
                   )}
                 </div>
                 <div>
-                  <label className={LABEL}>{t("phone")}</label>
+                  <label className={LABEL}>{t("phone")} *</label>
                   <InputWithIcon
                     icon={Phone}
                     placeholder={phoneHint}

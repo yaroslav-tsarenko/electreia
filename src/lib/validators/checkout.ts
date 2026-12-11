@@ -2,7 +2,10 @@ import { z } from "zod";
 
 export const checkoutContactSchema = z.object({
   email: z.string().email("Valid email is required"),
-  phone: z.string().optional(),
+  phone: z
+    .string()
+    .trim()
+    .refine((v) => v.replace(/\D/g, "").length >= 7, "Phone number is required (include country code, e.g. +44)"),
 });
 
 export const checkoutShippingSchema = z.object({
